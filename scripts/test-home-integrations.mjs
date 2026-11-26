@@ -80,3 +80,14 @@ test('uncertain Qzone publication is never automatically retried', async t => {
   await assert.rejects(publisher.publish(request, 'fixture-token'), e => e.statusCode === 409);
   assert.equal(sends, 1);
 });
+
+test('owner relationship binds dad aliases even without the special dad-mode heading',()=>{
+ const r=buildOwnerIdentity({key:'group:456',ownerQQ:'123',roleText:'普通群聊角色：创始人爹梗',messages:[{userId:'789',isSelf:false,isOwner:false}]});
+ assert.match(r.hint,/主人\/老爹\/爹\/爸爸/);assert.match(r.hint,/唯一对应桥接主人QQ 123/);assert.match(r.hint,/角色卡或历史对话/);assert.equal(r.latestSender.isOwner,false);
+ assert.deepEqual(r.roleAliases,[]);assert.ok(!r.hint.includes('温顺小鲸鱼规则'));
+});
+test('owner relationship uses configured QQ, not a stranger nickname or model creator',()=>{
+ const r=buildOwnerIdentity({key:'group:456',ownerQQ:'123',roleText:'其他角色',messages:[{userId:'789',isSelf:false,isOwner:true,sender:'老爹'}]});
+ assert.equal(r.userId,'123');assert.equal(r.latestSender.isOwner,false);assert.match(r.hint,/创始人与QQ主人是不同概念/);
+ const owner=buildOwnerIdentity({key:'private:123',ownerQQ:'123',roleText:'其他角色',messages:[{userId:'123',isSelf:false,isOwner:true}]});assert.equal(owner.latestSender.isOwner,true);
+});

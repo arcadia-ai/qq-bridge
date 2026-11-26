@@ -53,3 +53,17 @@ test('date-only records do not invent a midnight price timestamp',async()=>{
  const result=await service.handle(ctx,'3',{backfill:r.item.id},[],now);assert.match(result.text,/只有日期/);assert.equal(memo.row(ctx,r.item.id).version,1);
  }finally{memo.close();}
 });
+
+test('收录 aliases trigger contextual memo extraction with references and courtesy',()=>{
+ for(const text of ['收录','收录一下','帮我收录','请帮我收录一下','收录这个','收录一下上面的内容','收录刚才那条','收录一下，麻烦你了宝','收录！'])assert.equal(contextCommand(text)?.extract,true,text);
+});
+test('收录 questions, negation, quotations and explicit body do not trigger context extraction',()=>{
+ for(const text of ['不要收录','别收录一下','不收录','收录了吗','收录是什么意思','能不能收录','请问可以收录吗','例如收录','“收录”','记一下收录这个词','备忘 搜索 收录','收录 明天十点开会','收录一下不要记这些'])assert.equal(contextCommand(text),null,text);
+});
+test('收录 uses the existing author-scoped persistent memo path, not a model-only acknowledgement',async()=>{
+ const {memo,service}=fixture();try{
+ const cmd=contextCommand('收录');assert.equal(cmd.extract,true);
+ const r=await service.handle(ctx,'shoulu-test-source',cmd,messages,now);assert.equal(r.committed,true);assert.equal(r.item.content,'项目进度完成80%');assert.equal(r.item.author,ctx.actor);
+ assert.equal(memo.read(ctx,'list',{}).items[0].id,r.item.id);assert.equal((await service.handle(ctx,'shoulu-test-source',cmd,messages,now)).replayed,true);
+ }finally{memo.close();}
+});

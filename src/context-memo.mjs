@@ -3,7 +3,7 @@ export function contextCommand(text){
  const s=String(text).normalize('NFKC').trim();
  let m=/^备忘\s+确认\s+(C-[a-f0-9]{12})$/i.exec(s);if(m)return {confirm:m[1].toLowerCase()};
  m=/^备忘\s+回溯\s+(M-\d+)$/i.exec(s);if(m)return {backfill:m[1]};
- m=/^(?:你)?(?:请)?(?:(?:帮|替|给)我)?(?:记录一下|记一下|记下|记住|记个备忘)[：:\s，,]*(.*)$/.exec(s);
+ m=/^(?:你)?(?:请)?(?:(?:帮|替|给)我)?(?:记录一下|记一下|记下|记住|记个备忘|收录(?:一下)?)[：:\s，,]*(.*)$/.exec(s);
  if(!m)return null;
  const body=m[1].replace(/(?:麻烦你了|麻烦了|谢谢你|谢谢|辛苦你了|辛苦了|拜托了|宝贝|宝|啦|哈|呀|哦|吧|了|[，,。!！\s])+$/g,'').trim();
  return !body||/^(?:这个|这件事|刚才那个|刚才那条|刚刚说的|上面(?:的)?(?:几条|内容|那条)?|前面(?:的)?(?:几条|内容)?|刚才说的)$/.test(body)?{extract:true}:null;

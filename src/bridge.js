@@ -1,3 +1,6 @@
+import { createMetadataResolver } from "./magnet-online.mjs";
+import { createQbitProxy } from './magnet-proxy.mjs';
+import { MagnetService, createAriaRpc, parseMagnetCommand } from './magnet-service.mjs';
 import { GroupMuteService } from './group-mute.mjs';
 import { GroupAtAllService, parseGroupAtAll } from './group-at-all.mjs';
 import { captureTransferSource, findTransferRequest, transferCancelled } from './transfer-access.mjs';
@@ -5,6 +8,7 @@ import { createTransferService } from './transfer-service.mjs';
 import { createTransferSender } from './transfer-onebot.mjs';
 import { createTransferApi } from './transfer-api.mjs';
 import { MemoStore, parseMemo, memoReply } from './memo-store.mjs';
+import { memoAddressed } from './memo-access.mjs';
 import { contextCommand, ContextMemoService, extractDeepseek } from './context-memo.mjs';
 import { summaryIntent, GroupSummaryService, summaryModel } from './group-summary.mjs';
 import { resolveInstalledPreset, synchronizePreset } from './preset-sync.js';
@@ -721,6 +725,7 @@ function loadConfig() {
   const cfg = {
     memo: { enabled: file.memo?.enabled === true, contextEnabled: file.memo?.contextEnabled === true },
     groupSummary: { enabled: file.groupSummary?.enabled === true },
+    magnet: { enabled: file.magnet?.enabled === true, onlineMetadata: file.magnet?.onlineMetadata === true },
     groupMute: { enabled: file.groupMute?.enabled === true },
     groupAtAll: { enabled: file.groupAtAll?.enabled === true },
     fileTransfer: { enabled: file.fileTransfer?.enabled === true,
@@ -1583,6 +1588,55 @@ async function main() {
         if(!Array.isArray(d.message)||d.message.some(x=>!['text','at'].includes(x.type)))return null;
         return {...m,text:d.message.filter(x=>x.type==='text').map(x=>x.data?.text||'').join(''),time:Number(d.time)*1000};
       }}); }catch(error){log('上下文备忘初始化失败:',error.name);}
+  }
+  // Magnet jobs only originate from trusted, fresh inbound QQ commands, never from MCP/model text.
+  let magnetService = null;
+  const magnetAllowed = group => cfg.magnet?.enabled === true
+    && (cfg.allow?.groups || []).map(String).includes(String(group))
+    && allowed('group',group,cfg) && isSessionAllowedInCurrentMode(`group:${group}`)
+    && !shouldBlockSilentReply(`group:${group}`)
+    && !(currentMode === 'reserved2' && (socialV2.paused || cfg.socialV2?.enabled === false));
+  if (cfg.magnet?.enabled === true) {
+    try {
+      const engine = readJsonSafe(path.resolve(ROOT,'../magnet/engine-config.json'),null,true);
+      if (!Number.isSafeInteger(engine?.uid) || engine.uid <= 0
+          || engine.root !== path.resolve(ROOT,'../magnet/out')
+          || engine.secretFile !== path.resolve(ROOT,'../magnet/rpc.secret')) throw Error('磁力引擎配置无效');
+      const magnetSender = createTransferSender({selfQQ:()=>selfUserId,call:async(action,params,write=false)=>{
+        const base=String(cfg.snowluma?.httpUrl||'http://127.0.0.1:3000').replace(/\/+$/,'');
+        const response=await fetch(`${base}/${action}`,{method:'POST',headers:{'content-type':'application/json',
+          ...(cfg.snowluma?.accessToken?{authorization:`Bearer ${cfg.snowluma.accessToken}`}:{})},
+          body:JSON.stringify(params),signal:AbortSignal.timeout(write?900000:15000)});
+        const result=await response.json();
+        if(!response.ok || result.status!=='ok' || result.retcode!==0)throw Error('QQ磁力文件动作未确认');
+        return result.data;
+      }});
+      magnetService = new MagnetService({file:path.join(STATE_DIR,'magnet','jobs.sqlite3'),
+        root:engine.root,uid:engine.uid,rpc:createAriaRpc({file:engine.secretFile}),ownerQQ:cfg.ownerQQ,allowed:magnetAllowed,log,
+        metadataDir:path.resolve(ROOT,'../magnet/metadata'),
+        metadataResolver:cfg.magnet?.onlineMetadata === true ? createMetadataResolver({log}) : null,
+        proxy:engine.proxy?.enabled===true && Number.isSafeInteger(engine.proxy.uid) && engine.proxy.credentialFile===path.resolve(ROOT,'../magnet/proxy-credentials.json')
+          ? createQbitProxy({credentialFile:engine.proxy.credentialFile,root:engine.root,uid:engine.proxy.uid}) : null,
+        send:job=>{
+          const guard=captureSendGuard(job.key,{ai:true});
+          const next=sendChainFor(job.key).then(async()=>{
+            guard();if(!magnetAllowed(job.key.split(':')[1]))throw Error('磁力群权限已变化');
+            assertOutboundAuditOk(job.key,`${job.filename} ${job.title}`);
+            const result=await magnetSender(job);
+            recordSentMessagesV2(job.key,[`[文件] ${job.filename} ${result.verified?'已确认':'回执待确认'}`]);
+            appendActivity(`${job.key} [magnet] ${job.id} ${result.verified?'verified':'unverified'}`);
+            return result;
+          });
+          rememberSendChain(job.key,next.then(()=>{},()=>{}));return next;
+        },notify:async(group,content)=>{
+          const key=`group:${group}`;
+          if(!magnetAllowed(group))throw Error('磁力群权限已变化');
+          assertOutboundAuditOk(key,content);
+          const sent=await sendMessagesV2(key,[content],[],null);
+          recordSentMessagesV2(key,sent);
+        }});
+      log('磁力模块已启用，2GB上限，7天本地清理');
+    } catch(error) { log('磁力模块初始化失败，未接受下载:',error.name); }
   }
   let groupSummary=null;
   const summaryAllowed=group=>cfg.groupSummary?.enabled===true && (cfg.allow?.groups||[]).map(String).includes(String(group))
@@ -4214,6 +4268,7 @@ async function main() {
             // 上游健康只给操作者看：它包含网关诊断信息（good/hint），
             // 属于管理侧观测，不该进 QQ 会话里那个受限的智能体视图。
             snowluma: snowlumaHealthSnapshot(),
+            magnet: {enabled:cfg.magnet?.enabled===true,ready:Boolean(magnetService?.ready),onlineMetadata:Boolean(magnetService?.metadataResolver)},
             activity: readActivityTail(100)
           });
           return;
@@ -12145,6 +12200,30 @@ async function main() {
     if (!plainContent && !quoteTargetIsSelf) return;
     const isOwner = String(event.user_id) === String(cfg.ownerQQ ?? '');
     const roleState = readRoleState();
+    if(kind==='group' && cfg.magnet?.enabled === true){
+      try {
+        const command=parseMagnetCommand(event,selfUserId);
+        if(command){
+          if(!magnetService)throw Error('磁力模块未就绪，请联系主人。');
+          const reply=await magnetService.command(event,command);
+          if(magnetAllowed(String(event.group_id))){
+            assertOutboundAuditOk(key,reply);
+            const sent=await sendMessagesV2(key,[reply],[],null);recordSentMessagesV2(key,sent);
+          }
+          return;
+        }
+      } catch(error) {
+        log('磁力指令未完成',key,error.name);
+        if(magnetAllowed(String(event.group_id))){
+          // Only module-owned messages are exposed; no RPC payloads, paths or credentials.
+          const text=/^(磁力|每次|每人|本群|仅发起人|请由|选文件|文件编号|所选文件|首版|当前群|该任务|任务已|此磁力|停止下载|引擎已有)/.test(error.message)
+            ? error.message : '磁力指令暂未完成，请稍后重试或联系主人。';
+          assertOutboundAuditOk(key,text);
+          const sent=await sendMessagesV2(key,[text],[],null);recordSentMessagesV2(key,sent);
+        }
+        return;
+      }
+    }
     if(kind==='group' && cfg.groupSummary?.enabled){
       try{groupSummary?.ingest(event);}catch(error){log('群聊记录缓存失败:',error.name);}
       const request=(Array.isArray(event.message)?event.message:[]).filter(s=>s.type==='text').map(s=>s.data?.text||'').join('').trim();
@@ -12201,7 +12280,7 @@ async function main() {
         && !records.some(m=>m.messageId===source)) records.push({messageId:source,userId:String(event.user_id),text:memoText,time:at});
       memoFullSources.set(key,records.slice(-100));
       const request=contextCommand(memoText);
-      if(request && (kind==='private'||isSelfMention(event,selfUserId))){
+      if(request && memoAddressed(kind,event,selfUserId)){
         try{
           if(!contextMemo)throw Error('上下文备忘模块未就绪。');
           if(!/^-?[1-9]\d*$/.test(source)||!Number.isFinite(at)||Date.now()-at>300000||at-Date.now()>60000)throw Error('备忘指令已过期或来源缺失，请发新指令。');
@@ -12222,7 +12301,7 @@ async function main() {
       }
     }
     const memoCommand = parseMemo(memoText);
-    if (cfg.memo?.enabled === true && memoCommand) {
+    if (cfg.memo?.enabled === true && memoCommand && memoAddressed(kind,event,selfUserId)) {
       let reply;
       try {
         if (!memo) throw Error('备忘存储未就绪，请稍后再试');

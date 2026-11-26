@@ -8,9 +8,10 @@ const tests = [
   'test-group-mute.mjs',
   'test-group-at-all.mjs',
   'test-context-memo.mjs',
+  'test-memo-access.mjs',
   'test-group-summary.mjs',
   // Queued image/file delivery: all fixtures, no real QQ writes.
-  'test-transfers.mjs',
+  'test-transfers.mjs', 'test-magnet.mjs', 'test-magnet-proxy.mjs', 'test-magnet-metadata.mjs', 'test-magnet-online.mjs',
   // Persistent memos: isolation, date precision, atomic batches and restart safety.
   'test-memo.mjs', 'test-memo-batch.mjs',
   // Local extensions: offline cloud voice, owner/balance ACL and Qzone idempotency.

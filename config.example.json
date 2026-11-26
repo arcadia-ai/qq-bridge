@@ -1,7 +1,13 @@
 {
-  "groupMute": { "enabled": false },
-  "groupAtAll": { "enabled": false },
-  "groupSummary": { "enabled": false },
+  "groupMute": {
+    "enabled": false
+  },
+  "groupAtAll": {
+    "enabled": false
+  },
+  "groupSummary": {
+    "enabled": false
+  },
   "fileTransfer": {
     "enabled": false,
     "maxBytes": 500000000,
@@ -12,7 +18,10 @@
     "maxPerGroupHour": 8,
     "maxQueue": 8
   },
-  "memo": { "enabled": false, "contextEnabled": false },
+  "memo": {
+    "enabled": false,
+    "contextEnabled": false
+  },
   "dsh": {
     "baseUrl": "http://127.0.0.1:3080",
     "provider": "deepseek-official",
@@ -298,5 +307,9 @@
     "maxTokens": 4096,
     "maxResults": 8,
     "timeoutMs": 35000
+  },
+  "magnet": {
+    "enabled": false,
+    "onlineMetadata": false
   }
 }
