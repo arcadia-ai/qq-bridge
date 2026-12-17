@@ -10,6 +10,7 @@ const tests = [
   'test-context-memo.mjs',
   'test-memo-access.mjs',
   'test-group-summary.mjs',
+  'test-push-inbox.mjs',
   // Queued image/file delivery: all fixtures, no real QQ writes.
   'test-transfers.mjs', 'test-magnet.mjs', 'test-magnet-proxy.mjs', 'test-magnet-metadata.mjs', 'test-magnet-online.mjs',
   // Persistent memos: isolation, date precision, atomic batches and restart safety.

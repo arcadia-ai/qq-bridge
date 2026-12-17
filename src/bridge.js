@@ -11,6 +11,7 @@ import { MemoStore, parseMemo, memoReply } from './memo-store.mjs';
 import { memoAddressed } from './memo-access.mjs';
 import { contextCommand, ContextMemoService, extractDeepseek } from './context-memo.mjs';
 import { summaryIntent, GroupSummaryService, summaryModel } from './group-summary.mjs';
+import { createPushServer, normalizePushConfig } from './push-inbox.mjs';
 import { resolveInstalledPreset, synchronizePreset } from './preset-sync.js';
 import { renderPatch } from '../scripts/build-agent-preset-patches.mjs';
 // QQ ↔ DeepSeek Harness 桥接主程序。
@@ -728,6 +729,7 @@ function loadConfig() {
     magnet: { enabled: file.magnet?.enabled === true, onlineMetadata: file.magnet?.onlineMetadata === true },
     groupMute: { enabled: file.groupMute?.enabled === true },
     groupAtAll: { enabled: file.groupAtAll?.enabled === true },
+    push: file.push ?? null, // 推送配置在 startPushServer 里校验
     fileTransfer: { enabled: file.fileTransfer?.enabled === true,
       maxBytes: Number(file.fileTransfer?.maxBytes ?? 500000000),
       maxImageBytes: Number(file.fileTransfer?.maxImageBytes ?? 20000000),
@@ -3811,6 +3813,30 @@ async function main() {
   // 模式/角色/静默状态都存 state/*.json，桥接即时感知；此服务只读写这些文件。
   function v2ToolEnabled(flag) {
     return cfg.socialV2?.tools?.[flag] !== false;
+  }
+
+  // ── 外部推送收件口（push-inbox.mjs）：定时任务报告 → 配置的 QQ 私聊/群 ──────────
+  function pushSend(kind, id, message) {
+    const key = `${kind}:${id}`;
+    const parts = splitForQQ(redactKnownTokensOnly(message));
+    // 挂在该会话发送链上，不与 AI 回复交错；推送是主人配置的系统通知，不经 AI 暂停/静默守卫
+    const run = sendChainFor(key).catch(() => {}).then(async () => {
+      for (const part of parts) {
+        if (kind === 'private') await withTimeout(bot.sendPrivateMessage(Number(id), text(escapeCqText(part))), SEND_TIMEOUT_MS, `推送 ${key}`);
+        else await withTimeout(bot.sendGroupMessage(Number(id), text(escapeCqText(part))), SEND_TIMEOUT_MS, `推送 ${key}`);
+        await sleep(cfg.sendDelayMs);
+      }
+      return parts.length;
+    });
+    rememberSendChain(key, run.catch(() => {}));
+    return run;
+  }
+
+  function startPushServer() {
+    const pc = normalizePushConfig(cfg.push, cfg.ownerQQ);
+    if (!pc.enabled) { if (pc.error) log(`⚠️ 推送服务未启动：${pc.error}`); return; }
+    const server = createPushServer({ cfg: pc, send: pushSend, log, stateFile: path.join(STATE_DIR, 'push-sent.json') });
+    server.listen(pc.port, pc.host, () => log(`推送服务已启动：http://${pc.host}:${pc.port}/push，目标 ${Object.keys(pc.targets).join(',')}，默认 ${pc.defaultTargets.join(',')}`));
   }
 
   function startConsoleServer() {
@@ -13572,6 +13598,7 @@ async function main() {
   startDshWatch();
   startSnowlumaWatch();
   startConsoleServer();
+  startPushServer();
 
   await pumpMux();
 }

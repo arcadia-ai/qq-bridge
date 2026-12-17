@@ -311,5 +311,31 @@
   "magnet": {
     "enabled": false,
     "onlineMetadata": false
+  },
+  "push": {
+    "enabled": false,
+    "host": "127.0.0.1",
+    "port": 3101,
+    "token": "<32-128位随机字母数字>",
+    "maxChars": 6000,
+    "targets": {
+      "me": {
+        "type": "private",
+        "id": "<主人QQ>"
+      },
+      "eth-group": {
+        "type": "group",
+        "id": "<群号>"
+      }
+    },
+    "defaultTargets": [
+      "me"
+    ],
+    "open": {
+      "enabled": false,
+      "target": "eth-group",
+      "minIntervalSec": 10800,
+      "maxChars": 3000
+    }
   }
 }
